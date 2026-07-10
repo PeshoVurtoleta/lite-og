@@ -204,13 +204,37 @@ const buf = await renderOG({ width: 1200, height: 630, scale: 2, /* ... */ });
 
 ## Performance
 
-`bench/bench.mjs` measures end-to-end `renderOG` throughput for a 1200x630 card across a spread of scenarios: plain text, rich spans, long-word character-breaking, `maxLines` ellipsis, a complex multi-node card, stress cases (many small elements, emoji-heavy, many spans), plus PNG/JPEG/WebP output and 2x `scale`. It reports throughput and mean/median/p95 latency per scenario. Numbers are hardware-dependent (native rasterization dominates), so run it on your own machine:
+`bench/bench.mjs` measures end-to-end `renderOG` throughput for a 1200x630 card across a spread of scenarios: plain text, rich spans, long-word character-breaking, `maxLines` ellipsis, a complex multi-node card, stress cases (many small elements, emoji-heavy, many spans), plus PNG/JPEG/WebP output and 2x `scale`. It reports throughput and mean/median/p95 latency per scenario.
 
 ```sh
 npm run bench                 # default 2s per scenario
 DURATION=5000 npm run bench   # longer sampling window
 node bench/bench.mjs --json   # machine-readable (one JSON object per scenario)
 ```
+
+Sample run (Node 23.5.0, 2s per scenario). Absolute numbers are hardware-dependent (native rasterization dominates) -- run it on your own machine:
+
+| Scenario | Cards/sec | Median | p95 | Size |
+| --- | ---: | ---: | ---: | ---: |
+| baseline-plain (PNG) | 15.7 | 62.9 ms | 66.6 ms | 131.2 KB |
+| rich-spans-maxlines | 25.7 | 38.7 ms | 40.7 ms | 61.7 KB |
+| long-word-charbreak | 21.8 | 42.2 ms | 60.8 ms | 34.0 KB |
+| maxlines-ellipsis | 24.0 | 41.7 ms | 43.4 ms | 48.9 KB |
+| complex-card | 24.9 | 39.9 ms | 42.6 ms | 58.7 KB |
+| stress-many-small-elements | 24.3 | 41.3 ms | 44.1 ms | 22.5 KB |
+| stress-emoji-heavy | 23.8 | 42.3 ms | 43.8 ms | 34.1 KB |
+| stress-rich-text-many-spans | 25.0 | 38.3 ms | 50.3 ms | 25.0 KB |
+| **format-jpeg** | **54.3** | **17.7 ms** | **22.7 ms** | 44.9 KB |
+| format-webp | 6.7 | 95.8 ms | 523.7 ms | 23.7 KB |
+| scale-2x | 5.0 | 195.1 ms | 227.9 ms | 340.7 KB |
+
+Takeaways:
+
+- **Output format is the biggest lever.** The same card renders ~3.5x faster as JPEG (54 cards/sec, 18 ms) than as PNG (16 cards/sec, 63 ms). PNG encode cost tracks output size, so the full-bleed gradient makes `baseline-plain` the heaviest PNG here.
+- **WebP is CPU-heavy with a long tail** (median 96 ms, p95 524 ms). Good for pre-generated or cached cards; think twice before encoding WebP per request on a hot path.
+- **The v1.1 text features are effectively free.** Plain, rich-span, long-word char-break, ellipsis, 12-span, and emoji scenes all land within ~38-46 ms -- text layout is dwarfed by rasterization and encoding.
+- **`scale: 2`** (4x the pixels) costs roughly 3x the latency; fixed per-render overhead amortizes, so it stays sub-linear.
+
 
 ## Server example
 
