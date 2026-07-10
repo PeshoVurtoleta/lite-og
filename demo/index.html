@@ -1,0 +1,957 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="utf-8"/>
+    <meta name="viewport" content="width=device-width, initial-scale=1"/>
+    <title>lite-og // OG card composer</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com"/>
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin/>
+    <link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500;12..96,700;12..96,800&family=JetBrains+Mono:wght@400;500;700&display=swap"
+          rel="stylesheet"/>
+    <script type="importmap">
+{
+  "imports": {
+    "@napi-rs/canvas": "./canvas-shim.js",
+    "node:url": "./node-url-shim.js",
+    "node:fs/promises": "./node-fs-shim.js"
+  }
+}
+
+    </script>
+    <style>
+        :root {
+            --bg: #0a0c10;
+            --bg2: #070a0d;
+            --panel: #0e1116;
+            --panel2: #10141b;
+            --raise: #141a22;
+            --ink: #cdd8d2;
+            --dim: #6d7b75;
+            --faint: #46524d;
+            --green: #5fe39f;
+            --green-d: #2f7d57;
+            --amber: #f5b942;
+            --amber-d: #8a6520;
+            --red: #ff6b6b;
+            --line: rgba(255, 255, 255, .07);
+            --line2: rgba(255, 255, 255, .12);
+            --grid: rgba(95, 227, 159, .05);
+            --mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+            --disp: 'Bricolage Grotesque', var(--mono);
+        }
+
+        * {
+            box-sizing: border-box
+        }
+
+        html, body {
+            margin: 0;
+            height: 100%
+        }
+
+        body {
+            background: radial-gradient(120% 90% at 50% -10%, #0f141b 0%, var(--bg) 45%, var(--bg2) 100%);
+            color: var(--ink);
+            font-family: var(--mono);
+            font-size: 13px;
+            line-height: 1.45;
+            -webkit-font-smoothing: antialiased;
+            overflow-x: hidden;
+        }
+
+        /* grid + scanline atmosphere */
+        body::before {
+            content: "";
+            position: fixed;
+            inset: 0;
+            pointer-events: none;
+            z-index: 0;
+            background-image: linear-gradient(var(--grid) 1px, transparent 1px),
+            linear-gradient(90deg, var(--grid) 1px, transparent 1px);
+            background-size: 34px 34px;
+            mask-image: radial-gradient(120% 100% at 50% 0%, #000 55%, transparent 100%);
+        }
+
+        body::after {
+            content: "";
+            position: fixed;
+            inset: 0;
+            pointer-events: none;
+            z-index: 1;
+            opacity: .45;
+            background: repeating-linear-gradient(to bottom, rgba(0, 0, 0, 0) 0 2px, rgba(0, 0, 0, .12) 2px 3px);
+        }
+
+        .wrap {
+            position: relative;
+            z-index: 2;
+            max-width: 1480px;
+            margin: 0 auto;
+            padding: 18px 20px 40px
+        }
+
+        /* header */
+        header {
+            display: flex;
+            align-items: center;
+            gap: 16px;
+            padding: 6px 2px 16px;
+            border-bottom: 1px solid var(--line);
+            flex-wrap: wrap
+        }
+
+        .brand {
+            display: flex;
+            align-items: baseline;
+            gap: 10px
+        }
+
+        .brand .mark {
+            font-family: var(--disp);
+            font-weight: 800;
+            font-size: 24px;
+            letter-spacing: -.02em;
+            color: var(--ink)
+        }
+
+        .brand .mark b {
+            color: var(--green)
+        }
+
+        .brand .ver {
+            color: var(--amber);
+            font-size: 11px;
+            letter-spacing: .18em;
+            padding: 2px 7px;
+            border: 1px solid var(--amber-d);
+            border-radius: 4px
+        }
+
+        .tag {
+            color: var(--dim);
+            letter-spacing: .32em;
+            font-size: 10px;
+            text-transform: uppercase;
+            margin-left: 2px
+        }
+
+        .status {
+            margin-left: auto;
+            display: flex;
+            gap: 14px;
+            align-items: center;
+            color: var(--dim);
+            font-size: 11px
+        }
+
+        .led {
+            width: 8px;
+            height: 8px;
+            border-radius: 50%;
+            background: var(--green);
+            box-shadow: 0 0 8px var(--green);
+            animation: pulse 2.4s ease-in-out infinite
+        }
+
+        @keyframes pulse {
+            0%, 100% {
+                opacity: .55
+            }
+            50% {
+                opacity: 1
+            }
+        }
+
+        .status b {
+            color: var(--ink);
+            font-weight: 500
+        }
+
+        /* layout */
+        .main {
+            display: grid;
+            grid-template-columns: 344px 1fr;
+            gap: 18px;
+            margin-top: 18px;
+            align-items: start
+        }
+
+        @media (max-width: 980px) {
+            .main {
+                grid-template-columns: 1fr
+            }
+        }
+
+        /* panels */
+        .col {
+            display: flex;
+            flex-direction: column;
+            gap: 14px;
+            min-width: 0
+        }
+
+        .panel {
+            background: linear-gradient(180deg, var(--panel), var(--panel2));
+            border: 1px solid var(--line);
+            border-radius: 10px;
+            padding: 13px 14px 15px;
+            position: relative
+        }
+
+        .panel > h2 {
+            margin: 0 0 11px;
+            font-size: 10px;
+            letter-spacing: .26em;
+            text-transform: uppercase;
+            color: var(--amber);
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            font-weight: 700
+        }
+
+        .panel > h2::before {
+            content: "";
+            width: 5px;
+            height: 5px;
+            background: var(--amber);
+            box-shadow: 0 0 6px var(--amber);
+            border-radius: 1px
+        }
+
+        .row {
+            display: flex;
+            align-items: center;
+            gap: 10px;
+            margin: 9px 0
+        }
+
+        .row .lbl {
+            color: var(--dim);
+            font-size: 11px;
+            min-width: 64px;
+            text-transform: uppercase;
+            letter-spacing: .06em
+        }
+
+        .row .val {
+            margin-left: auto;
+            color: var(--green);
+            font-size: 11px;
+            font-variant-numeric: tabular-nums
+        }
+
+        /* segmented toggles */
+        .seg {
+            display: inline-flex;
+            border: 1px solid var(--line2);
+            border-radius: 7px;
+            overflow: hidden;
+            background: #0b0e13
+        }
+
+        .seg button {
+            appearance: none;
+            border: 0;
+            background: transparent;
+            color: var(--dim);
+            font-family: var(--mono);
+            font-size: 11px;
+            padding: 6px 10px;
+            cursor: pointer;
+            letter-spacing: .04em;
+            transition: .12s
+        }
+
+        .seg button + button {
+            border-left: 1px solid var(--line)
+        }
+
+        .seg button:hover {
+            color: var(--ink)
+        }
+
+        .seg button[aria-pressed="true"] {
+            background: rgba(95, 227, 159, .14);
+            color: var(--green);
+            text-shadow: 0 0 8px rgba(95, 227, 159, .4)
+        }
+
+        .seg.amber button[aria-pressed="true"] {
+            background: rgba(245, 185, 66, .14);
+            color: var(--amber);
+            text-shadow: 0 0 8px rgba(245, 185, 66, .35)
+        }
+
+        /* sliders */
+        input[type=range] {
+            -webkit-appearance: none;
+            appearance: none;
+            width: 100%;
+            height: 3px;
+            background: linear-gradient(90deg, var(--green-d), #1c2730);
+            border-radius: 3px;
+            outline: none;
+            margin: 0
+        }
+
+        input[type=range]::-webkit-slider-thumb {
+            -webkit-appearance: none;
+            width: 13px;
+            height: 13px;
+            border-radius: 50%;
+            background: var(--green);
+            cursor: pointer;
+            box-shadow: 0 0 0 3px rgba(95, 227, 159, .16), 0 0 9px rgba(95, 227, 159, .5);
+            border: 1px solid #0a0c10
+        }
+
+        input[type=range]::-moz-range-thumb {
+            width: 13px;
+            height: 13px;
+            border: 1px solid #0a0c10;
+            border-radius: 50%;
+            background: var(--green);
+            cursor: pointer;
+            box-shadow: 0 0 9px rgba(95, 227, 159, .5)
+        }
+
+        input[type=range].amber {
+            background: linear-gradient(90deg, var(--amber-d), #2a241a)
+        }
+
+        input[type=range].amber::-webkit-slider-thumb {
+            background: var(--amber);
+            box-shadow: 0 0 0 3px rgba(245, 185, 66, .16), 0 0 9px rgba(245, 185, 66, .5)
+        }
+
+        /* text + color inputs */
+        textarea, input[type=text] {
+            width: 100%;
+            background: #0a0d12;
+            border: 1px solid var(--line2);
+            border-radius: 7px;
+            color: var(--ink);
+            font-family: var(--mono);
+            font-size: 12px;
+            padding: 8px 9px;
+            resize: vertical;
+            outline: none
+        }
+
+        textarea:focus, input[type=text]:focus {
+            border-color: var(--green-d);
+            box-shadow: 0 0 0 2px rgba(95, 227, 159, .12)
+        }
+
+        textarea {
+            min-height: 46px
+        }
+
+        .swatch {
+            position: relative;
+            width: 30px;
+            height: 24px;
+            border-radius: 6px;
+            border: 1px solid var(--line2);
+            overflow: hidden;
+            cursor: pointer;
+            flex: 0 0 auto
+        }
+
+        .swatch input[type=color] {
+            position: absolute;
+            inset: -6px;
+            width: 200%;
+            height: 200%;
+            border: 0;
+            padding: 0;
+            cursor: pointer;
+            background: none
+        }
+
+        .hex {
+            color: var(--dim);
+            font-size: 11px;
+            min-width: 62px
+        }
+
+        /* toggle pill */
+        .tg {
+            display: inline-flex;
+            align-items: center;
+            gap: 8px;
+            cursor: pointer;
+            user-select: none
+        }
+
+        .tg .box {
+            width: 30px;
+            height: 16px;
+            border-radius: 9px;
+            background: #1a212a;
+            border: 1px solid var(--line2);
+            position: relative;
+            transition: .15s
+        }
+
+        .tg .box::after {
+            content: "";
+            position: absolute;
+            top: 1px;
+            left: 1px;
+            width: 12px;
+            height: 12px;
+            border-radius: 50%;
+            background: var(--faint);
+            transition: .15s
+        }
+
+        .tg[aria-pressed="true"] .box {
+            background: rgba(95, 227, 159, .22);
+            border-color: var(--green-d)
+        }
+
+        .tg[aria-pressed="true"] .box::after {
+            left: 15px;
+            background: var(--green);
+            box-shadow: 0 0 7px var(--green)
+        }
+
+        .tg .t {
+            color: var(--dim);
+            font-size: 11px;
+            text-transform: uppercase;
+            letter-spacing: .06em
+        }
+
+        .tg[aria-pressed="true"] .t {
+            color: var(--ink)
+        }
+
+        .hidden {
+            display: none !important
+        }
+
+        /* viewport */
+        .viewport {
+            background: linear-gradient(180deg, #0b0e13, #090c10);
+            border: 1px solid var(--line);
+            border-radius: 12px;
+            padding: 18px;
+            position: relative
+        }
+
+        .frame {
+            position: relative;
+            border: 1px solid var(--line2);
+            border-radius: 8px;
+            background: conic-gradient(from 90deg at 1px 1px, #0d1217 90deg, transparent 0) 0 0/18px 18px,
+            #0a0d11;
+            overflow: hidden;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            min-height: 280px
+        }
+
+        .frame::before, .frame::after {
+            content: "";
+            position: absolute;
+            width: 14px;
+            height: 14px;
+            border: 1px solid var(--green-d);
+            opacity: .6
+        }
+
+        .frame::before {
+            top: 7px;
+            left: 7px;
+            border-right: 0;
+            border-bottom: 0
+        }
+
+        .frame::after {
+            bottom: 7px;
+            right: 7px;
+            border-left: 0;
+            border-top: 0
+        }
+
+        .stage {
+            position: relative;
+            max-width: 100%
+        }
+
+        #view {
+            display: block;
+            max-width: 100%;
+            height: auto;
+            border-radius: 3px;
+            box-shadow: 0 12px 40px rgba(0, 0, 0, .55)
+        }
+
+        #overlay {
+            position: absolute;
+            inset: 0;
+            width: 100%;
+            height: 100%;
+            pointer-events: none
+        }
+
+        .readout {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 7px;
+            margin-top: 14px
+        }
+
+        .meter {
+            flex: 1 1 auto;
+            min-width: 84px;
+            background: #0a0d12;
+            border: 1px solid var(--line);
+            border-radius: 7px;
+            padding: 7px 10px
+        }
+
+        .meter .k {
+            color: var(--faint);
+            font-size: 9px;
+            letter-spacing: .18em;
+            text-transform: uppercase
+        }
+
+        .meter .v {
+            color: var(--green);
+            font-size: 14px;
+            font-variant-numeric: tabular-nums;
+            margin-top: 2px
+        }
+
+        .meter .v small {
+            color: var(--dim);
+            font-size: 10px
+        }
+
+        .meter.amber .v {
+            color: var(--amber)
+        }
+
+        /* right lower grid */
+        .lower {
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: 14px;
+            margin-top: 14px
+        }
+
+        @media (max-width: 680px) {
+            .lower {
+                grid-template-columns: 1fr
+            }
+        }
+
+        /* cache instrument */
+        .gauge {
+            height: 18px;
+            border-radius: 5px;
+            background: #0a0d12;
+            border: 1px solid var(--line2);
+            display: flex;
+            gap: 2px;
+            padding: 2px;
+            overflow: hidden
+        }
+
+        .gauge i {
+            flex: 1 1 0;
+            border-radius: 1px;
+            background: #161d25;
+            transition: background .18s, box-shadow .18s
+        }
+
+        .gauge i.on {
+            background: var(--green);
+            box-shadow: 0 0 6px rgba(95, 227, 159, .55)
+        }
+
+        .gauge i.over {
+            background: var(--amber);
+            box-shadow: 0 0 6px rgba(245, 185, 66, .5)
+        }
+
+        .btn {
+            appearance: none;
+            border: 1px solid var(--line2);
+            background: #0c1015;
+            color: var(--ink);
+            font-family: var(--mono);
+            font-size: 11px;
+            padding: 7px 11px;
+            border-radius: 7px;
+            cursor: pointer;
+            letter-spacing: .04em;
+            transition: .12s
+        }
+
+        .btn:hover {
+            border-color: var(--green-d);
+            color: var(--green);
+            box-shadow: 0 0 0 2px rgba(95, 227, 159, .08)
+        }
+
+        .btn.amber:hover {
+            border-color: var(--amber-d);
+            color: var(--amber);
+            box-shadow: 0 0 0 2px rgba(245, 185, 66, .08)
+        }
+
+        .btn:active {
+            transform: translateY(1px)
+        }
+
+        .btn[disabled] {
+            opacity: .5;
+            cursor: default;
+            transform: none;
+            box-shadow: none;
+            border-color: var(--line)
+        }
+
+        .statusline {
+            color: var(--dim);
+            font-size: 11px;
+            margin-top: 9px;
+            min-height: 16px
+        }
+
+        .statusline b {
+            color: var(--green);
+            font-weight: 500
+        }
+
+        /* scene json */
+        pre.json {
+            margin: 0;
+            background: #080b0f;
+            border: 1px solid var(--line);
+            border-radius: 8px;
+            padding: 11px 12px;
+            font-size: 11px;
+            color: #9fb6ab;
+            max-height: 260px;
+            overflow: auto;
+            white-space: pre;
+            line-height: 1.5
+        }
+
+        pre.json .k {
+            color: var(--amber)
+        }
+
+        pre.json .s {
+            color: var(--green)
+        }
+
+        pre.json .n {
+            color: #7fb7ff
+        }
+
+        pre.json .b {
+            color: #c98fff
+        }
+
+        .errline {
+            color: var(--red);
+            font-size: 11px;
+            margin-top: 9px;
+            min-height: 16px;
+            letter-spacing: .02em
+        }
+
+        .errline b {
+            color: var(--red)
+        }
+
+        .between {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 10px;
+            margin-bottom: 9px
+        }
+
+        .note {
+            color: var(--faint);
+            font-size: 10px;
+            line-height: 1.5;
+            margin-top: 11px;
+            border-top: 1px dashed var(--line);
+            padding-top: 9px
+        }
+
+        .note b {
+            color: var(--dim);
+            font-weight: 500
+        }
+
+        a.dl {
+            text-decoration: none
+        }
+    </style>
+</head>
+<body>
+<div class="wrap">
+    <header>
+        <div class="brand">
+            <span class="mark"><b>lite</b>-og</span>
+            <span class="ver">v1.0.0</span>
+            <span class="tag">OG card composer</span>
+        </div>
+        <div class="status">
+            <span><span class="led"></span> engine: <b>Og.js</b> (real) + canvas adapter</span>
+            <span>render <b id="st-time">--</b></span>
+        </div>
+    </header>
+
+    <div class="main">
+        <!-- LEFT: console -->
+        <div class="col" id="console">
+            <div class="panel">
+                <h2>format / canvas</h2>
+                <div class="row"><span class="lbl">size</span>
+                    <div class="seg" data-group="size">
+                        <button data-val="1200x630" aria-pressed="true">1200&#215;630</button>
+                        <button data-val="1200x675">1200&#215;675</button>
+                        <button data-val="1080x1080">1080&#215;1080</button>
+                    </div>
+                </div>
+                <div class="row"><span class="lbl">scale</span>
+                    <div class="seg" data-group="scale">
+                        <button data-val="1" aria-pressed="true">1x</button>
+                        <button data-val="2">2x</button>
+                    </div>
+                </div>
+                <div class="row"><span class="lbl">format</span>
+                    <div class="seg amber" data-group="fmt">
+                        <button data-val="png" aria-pressed="true">PNG</button>
+                        <button data-val="jpeg">JPEG</button>
+                        <button data-val="webp">WEBP</button>
+                    </div>
+                </div>
+                <div class="row" id="quality-row"><span class="lbl">quality</span><input type="range" class="amber"
+                                                                                         id="quality" min="10" max="100"
+                                                                                         value="85"><span class="val"
+                                                                                                          id="quality-v">0.85</span>
+                </div>
+            </div>
+
+            <div class="panel">
+                <h2>background</h2>
+                <div class="row"><span class="lbl">type</span>
+                    <div class="seg" data-group="bgtype">
+                        <button data-val="linear" aria-pressed="true">Linear</button>
+                        <button data-val="radial">Radial</button>
+                        <button data-val="solid">Solid</button>
+                        <button data-val="image">Image</button>
+                    </div>
+                </div>
+                <div class="row"><span class="lbl">color a</span><span class="swatch"><input type="color" id="bg-a"
+                                                                                             value="#5b34f8"></span><span
+                        class="hex" id="bg-a-h">#5b34f8</span></div>
+                <div class="row" id="bgb-row"><span class="lbl">color b</span><span class="swatch"><input type="color"
+                                                                                                          id="bg-b"
+                                                                                                          value="#1abc9c"></span><span
+                        class="hex" id="bg-b-h">#1abc9c</span></div>
+                <div class="row" id="angle-row"><span class="lbl">angle</span><input type="range" id="bg-angle" min="0"
+                                                                                     max="360" value="135"><span
+                        class="val" id="bg-angle-v">135&#176;</span></div>
+                <div class="row hidden" id="bgfit-row"><span class="lbl">fit</span>
+                    <div class="seg" data-group="bgfit">
+                        <button data-val="cover" aria-pressed="true">cover</button>
+                        <button data-val="contain">contain</button>
+                        <button data-val="fill">fill</button>
+                    </div>
+                </div>
+            </div>
+
+            <div class="panel">
+                <h2>title</h2>
+                <div class="row"><textarea id="title-text">Ship social cards without the WASM tax</textarea></div>
+                <div class="row"><span class="lbl">font</span>
+                    <div class="seg" data-group="titlefont">
+                        <button data-val="Bricolage Grotesque" aria-pressed="true">Bricolage</button>
+                        <button data-val="JetBrains Mono">Mono</button>
+                    </div>
+                </div>
+                <div class="row"><span class="lbl">size</span><input type="range" id="title-size" min="28" max="120"
+                                                                     value="68"><span class="val"
+                                                                                      id="title-size-v">68</span></div>
+                <div class="row"><span class="lbl">color</span><span class="swatch"><input type="color" id="title-color"
+                                                                                           value="#ffffff"></span><span
+                        class="hex" id="title-color-h">#ffffff</span></div>
+                <div class="row"><span class="lbl">align</span>
+                    <div class="seg" data-group="titlealign">
+                        <button data-val="left" aria-pressed="true">L</button>
+                        <button data-val="center">C</button>
+                        <button data-val="right">R</button>
+                    </div>
+                </div>
+                <div class="row"><span class="lbl">maxWidth</span><input type="range" id="title-maxw" min="200"
+                                                                         max="1160" value="1040"><span class="val"
+                                                                                                       id="title-maxw-v">1040</span>
+                </div>
+                <div class="row"><span class="tg" id="guides" role="button" aria-pressed="false"><span
+                        class="box"></span><span class="t">show wrap box + guides</span></span></div>
+            </div>
+
+            <div class="panel">
+                <h2>subtitle</h2>
+                <div class="between"><span class="tg" id="sub-on" role="button" aria-pressed="true"><span
+                        class="box"></span><span class="t">enabled</span></span></div>
+                <div class="row"><input type="text" id="sub-text" value="@zakkster/lite-og"></div>
+                <div class="row"><span class="lbl">size</span><input type="range" id="sub-size" min="18" max="60"
+                                                                     value="30"><span class="val"
+                                                                                      id="sub-size-v">30</span></div>
+                <div class="row"><span class="lbl">color</span><span class="swatch"><input type="color" id="sub-color"
+                                                                                           value="#d7f7ec"></span><span
+                        class="hex" id="sub-color-h">#d7f7ec</span></div>
+            </div>
+
+            <div class="panel">
+                <h2>logo image</h2>
+                <div class="between"><span class="tg" id="logo-on" role="button" aria-pressed="true"><span
+                        class="box"></span><span class="t">enabled</span></span></div>
+                <div class="row"><span class="lbl">fit</span>
+                    <div class="seg" data-group="logofit">
+                        <button data-val="cover" aria-pressed="true">cover</button>
+                        <button data-val="contain">contain</button>
+                        <button data-val="fill">fill</button>
+                    </div>
+                </div>
+                <div class="row"><span class="lbl">size</span><input type="range" id="logo-size" min="48" max="220"
+                                                                     value="104"><span class="val"
+                                                                                       id="logo-size-v">104</span></div>
+                <div class="row"><span class="lbl">radius</span><input type="range" id="logo-radius" min="0" max="110"
+                                                                       value="22"><span class="val" id="logo-radius-v">22</span>
+                </div>
+                <div class="note"><b>tip:</b> the sample image is a wide 2:1 tile, so cover crops it, contain
+                    letterboxes it, and fill stretches it.
+                </div>
+            </div>
+
+            <div class="panel">
+                <h2>accent + badge group</h2>
+                <div class="between"><span class="tg" id="accent-on" role="button" aria-pressed="true"><span
+                        class="box"></span><span class="t">accent bar</span></span></div>
+                <div class="row"><span class="lbl">color</span><span class="swatch"><input type="color"
+                                                                                           id="accent-color"
+                                                                                           value="#ffffff"></span><span
+                        class="hex" id="accent-color-h">#ffffff</span></div>
+                <div class="row"><span class="lbl">opacity</span><input type="range" id="accent-op" min="10" max="100"
+                                                                        value="60"><span class="val" id="accent-op-v">0.60</span>
+                </div>
+                <div class="between" style="margin-top:14px"><span class="tg" id="badge-on" role="button"
+                                                                   aria-pressed="false"><span class="box"></span><span
+                        class="t">badge group</span></span></div>
+                <div class="row"><span class="lbl">group x</span><input type="range" id="badge-x" min="0" max="900"
+                                                                        value="820"><span class="val"
+                                                                                          id="badge-x-v">820</span>
+                </div>
+                <div class="row"><span class="lbl">group y</span><input type="range" id="badge-y" min="0" max="520"
+                                                                        value="40"><span class="val"
+                                                                                         id="badge-y-v">40</span></div>
+                <div class="note"><b>group</b> translates the avatar + label together by (x, y) -- one offset moves the
+                    whole cluster. No auto-layout.
+                </div>
+            </div>
+        </div>
+
+        <!-- RIGHT: viewport + instruments -->
+        <div class="col">
+            <div class="viewport">
+                <div class="frame">
+                    <div class="stage">
+                        <canvas id="view" width="1200" height="630"></canvas>
+                        <canvas id="overlay" width="1200" height="630"></canvas>
+                    </div>
+                </div>
+                <div class="readout">
+                    <div class="meter">
+                        <div class="k">logical</div>
+                        <div class="v" id="m-dim">1200&#215;630</div>
+                    </div>
+                    <div class="meter">
+                        <div class="k">output px</div>
+                        <div class="v" id="m-out">1200&#215;630</div>
+                    </div>
+                    <div class="meter amber">
+                        <div class="k">format</div>
+                        <div class="v" id="m-fmt">PNG</div>
+                    </div>
+                    <div class="meter">
+                        <div class="k">encoded</div>
+                        <div class="v" id="m-size">--
+                            <small>KB</small>
+                        </div>
+                    </div>
+                    <div class="meter">
+                        <div class="k">render</div>
+                        <div class="v" id="m-time">--
+                            <small>ms</small>
+                        </div>
+                    </div>
+                    <div class="meter" style="flex:0 0 auto">
+                        <div class="k">&nbsp;</div>
+                        <div class="v"><a class="dl btn" id="download" download="og-card.png" href="#">download
+                            buffer</a></div>
+                    </div>
+                </div>
+                <div class="errline" id="err"></div>
+            </div>
+
+            <div class="lower">
+                <div class="panel">
+                    <h2>bounded image cache</h2>
+                    <div class="gauge" id="cache-gauge"></div>
+                    <div class="row" style="margin-top:11px"><span class="lbl">cached</span><span class="val"
+                                                                                                  id="cache-count"
+                                                                                                  style="margin-left:0; color:var(--ink)">0 / 100</span>
+                        <span class="tg" style="margin-left:auto" id="" aria-hidden="true"></span></div>
+                    <div class="row"><span class="lbl">limit</span><input type="range" id="cache-limit" min="0" max="64"
+                                                                          value="16"><span class="val"
+                                                                                           id="cache-limit-v">16</span>
+                    </div>
+                    <div class="row" style="gap:8px">
+                        <button class="btn amber" id="cache-stress">stress: render 24 avatars</button>
+                        <button class="btn" id="cache-clear">clear</button>
+                    </div>
+                    <div class="statusline" id="cache-status">Decoded images are cached by src and evicted LRU at the
+                        limit.
+                    </div>
+                    <div class="note">A long-lived server rendering per-request avatars must never grow an unbounded
+                        cache. Watch the gauge pin at the limit while distinct images keep arriving -- the LRU evicts
+                        the oldest, so memory stays bounded.
+                    </div>
+                </div>
+
+                <div class="panel">
+                    <h2>scene object passed to renderOG()</h2>
+                    <div class="between"><span class="statusline" style="margin:0">the exact declarative input</span>
+                        <button class="btn" id="copy-scene">copy</button>
+                    </div>
+                    <pre class="json" id="scene-json">{}</pre>
+                    <div class="note"><b>note:</b> data: URIs are abbreviated for display; <b>copy</b> yields the full
+                        object. This is the real <span style="color:var(--green)">Og.js</span> engine -- the browser
+                        only supplies the canvas/image/font backend that <span style="color:var(--green)">@napi-rs/canvas</span>
+                        provides on the server.
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+<script type="module" src="./app.js"></script>
+</body>
+</html>

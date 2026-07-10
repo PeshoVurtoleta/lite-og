@@ -1,0 +1,4 @@
+TestSans.ttf is Liberation Sans Regular, licensed under the SIL Open Font
+License v1.1. It is bundled here solely as a fixture for the test suite and is
+NOT part of the published @zakkster/lite-og package (the package "files" field
+excludes the test directory).

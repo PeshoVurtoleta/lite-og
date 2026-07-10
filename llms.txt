@@ -1,0 +1,100 @@
+# @zakkster/lite-og
+
+> Server-side Open Graph image generation from a declarative scene graph.
+> A plain JS object describes the card; renderOG rasterizes it to a PNG (or
+> JPEG/WebP) Buffer via Canvas2D (@napi-rs/canvas). Framework-agnostic
+> alternative to @vercel/og: no JSX, no WASM, no layout engine, zero runtime
+> dependencies. Node runtime only. Coordinates are absolute; there is no
+> flexbox/auto-layout.
+
+## Install
+
+- `npm install @zakkster/lite-og @napi-rs/canvas`
+- `@napi-rs/canvas` is a peer dependency, imported lazily. A missing backend
+  throws OGError('missing_canvas') rather than crashing at import time.
+- ESM only. Node 18+.
+
+## Exports
+
+- `VERSION: string` -- package version.
+- `renderOG(scene): Promise<Buffer>` -- render a scene to an image Buffer.
+- `loadFont(family, source): Promise<void>` -- register a font family.
+  `source` is a file path, a file: URL/URL object, or font bytes
+  (Buffer/Uint8Array/ArrayBuffer). Process-global. Register once at startup.
+- `listFonts(): Promise<string[]>` -- registered + system font families.
+- `setImageCacheLimit(n): void` -- max decoded images kept (default 100; 0 disables).
+- `imageCacheSize(): number` -- current cache entry count.
+- `clearImageCache(): void` -- empty the decoded-image cache.
+- `OGError` -- Error subclass with a `.code` (OGErrorCode).
+
+## OGErrorCode
+
+- `missing_canvas` -- @napi-rs/canvas peer dependency not installed.
+- `invalid_scene` -- bad dimensions/options/background, or a node missing required fields.
+- `font_load_failed` -- loadFont could not read or parse the font.
+- `image_load_failed` -- an image source could not be loaded or decoded.
+- `unsupported_node` -- a child has an unknown `type`.
+
+## Scene
+
+- `width, height: number` -- logical pixels, required, positive.
+- `background?: string | Background` -- solid color, gradient, or fitted image. Omit for transparent.
+- `children?: Node[]` -- drawn over the background, in array order.
+- `format?: "png" | "jpeg" | "webp"` -- default "png".
+- `quality?: number` -- 0..1, applies to jpeg/webp.
+- `scale?: number` -- hi-DPI multiplier; output is width*scale by height*scale; coordinates stay logical. Default 1.
+
+## Background
+
+- Color string, e.g. `"#0b0e14"`.
+- `{ type: "linear-gradient", angle?, stops }` -- angle in degrees, clockwise; 0 = left-to-right, 90 = top-to-bottom. Default 0.
+- `{ type: "radial-gradient", stops }` -- brightest at center.
+- `{ type: "image", src, fit?, cache? }` -- fit: "cover" | "contain" | "fill" (default "cover").
+- `stops`: `[{ offset: 0..1, color }]`.
+
+## Nodes
+
+- text: `{ type:"text", x, y }` plus `text` (string, supports \n) OR `spans`
+  (`[{ text, color?, font? }]`). Options: `font` (CSS shorthand) or
+  `fontSize`/`fontFamily`/`fontWeight`; `color`; `maxWidth` (wrap + char
+  fallback); `maxLines` (truncate with "..."); `lineHeight`; `align`
+  ("left"|"center"|"right"); `letterSpacing`; `opacity`; `shadow`
+  (`{ color?, blur?, x?, y? }`). Node `font`/`color` are defaults for spans.
+- rect: `{ type:"rect", x, y, width, height }` plus `fill`, `radius`, `stroke`, `strokeWidth`, `opacity`.
+- image: `{ type:"image", src, x, y }` plus `width`, `height`, `fit`
+  ("cover"|"contain"|"fill"), `radius` (rounded clip), `opacity`, `cache`
+  (default true; ignored for byte sources). `src` = path, http(s)/file:/data:
+  URL string, URL, or bytes (Buffer/Uint8Array/ArrayBuffer).
+- line: `{ type:"line", x1, y1, x2, y2 }` plus `stroke`, `strokeWidth`, `cap` ("butt"|"round"|"square"), `opacity`.
+- group: `{ type:"group", children }` plus `x`, `y` (translate only) and `opacity` (multiplied onto children). No auto-layout.
+
+## Text wrapping
+
+- Greedy word packing to `maxWidth`; words wider than `maxWidth` fall back to
+  character-level breaks. Explicit `\n` forces a hard break. Rich `spans` wrap
+  as a single flow. With `maxLines`, the last visible line is truncated with "...".
+
+## Behavior notes
+
+- Image/font failures fail loud (reject with OGError) by design, so a broken
+  card is never silently cached by Slack/X/etc.
+- Decoded images are cached by src in a bounded LRU; raw byte sources are never cached.
+- Fonts register globally in the canvas backend; do it once at process start.
+
+## Example
+
+```js
+import { renderOG } from "@zakkster/lite-og";
+const png = await renderOG({
+  width: 1200, height: 630,
+  background: { type: "linear-gradient", angle: 135,
+    stops: [{ offset: 0, color: "#5b34f8" }, { offset: 1, color: "#1abc9c" }] },
+  children: [
+    { type: "text", x: 60, y: 220, font: '80px sans-serif', color: "#fff",
+      maxWidth: 1080, maxLines: 2,
+      spans: [ { text: "Ship social cards " },
+               { text: "without the WASM tax", color: "#ffd700" } ] },
+  ],
+});
+// png is a Buffer -> res.end(png) or fs.writeFile("og.png", png)
+```
